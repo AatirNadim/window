@@ -5,17 +5,30 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />
     <meta name="theme-color" content="#176b47" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <title>Offline — Window</title>
     <style>
       body { font-family: system-ui, sans-serif; background: #f4f6f4; color: #18372b; margin: 0; min-height: 100vh; display: grid; place-items: center; }
-      main { max-width: 30rem; padding: 2rem; }
-      h1 { font-size: 2rem; }
+      main { box-sizing: border-box; width: min(100%, 34rem); padding: 2rem; }
+      .brand { display: flex; align-items: center; gap: .65rem; font-size: 1.5rem; font-weight: 700; letter-spacing: -.04em; }
+      .brand img { width: 2.25rem; height: 2.25rem; }
+      .brand > span { position: relative; padding-bottom: .25rem; }
+      .brand > span::after { content: ""; position: absolute; bottom: 0; left: 0; width: 1.75rem; height: .25rem; border-radius: 9999px; background: #62bd89; }
+      .brand span span { color: #176b47; }
+      h1 { margin: 2rem 0 .75rem; font-size: 2rem; letter-spacing: -.035em; }
       p { line-height: 1.6; }
       button { background: #176b47; color: white; border: 0; border-radius: .5rem; padding: .75rem 1rem; font: inherit; cursor: pointer; }
+      button:focus-visible { outline: 2px solid #176b47; outline-offset: 3px; }
+      @media (prefers-color-scheme: dark) {
+        body { background: #10251a; color: #eaf5ed; }
+        .brand span span { color: #9edab5; }
+        button:focus-visible { outline-color: #9edab5; }
+      }
     </style>
   </head>
   <body>
     <main>
+      <div class="brand"><img src="/icon.svg" alt="" /><span>win<span>dow</span></span></div>
       <h1>You're offline</h1>
       <p>Window needs an internet connection to join rooms and connect with other devices. Reconnect and try again.</p>
       <button type="button" onclick="location.reload()">Try again</button>
