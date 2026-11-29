@@ -9,7 +9,7 @@ pnpm build:shared
 
 ## Method 1: Share the development machine's LAN address
 
-This is the supported, simplest method. The server peer shares the machine's local IP address and the other peer opens the UI at that address. Both devices must be on a network that permits device-to-device connections.
+The host shares its LAN IP address and the other peer opens the UI at that address. Both devices must be on a network that permits device-to-device connections. The HTTP steps below are useful for checking that the UI and signaling server are reachable, but a LAN IP over plain HTTP is generally not a secure context. File transfers use `crypto.subtle` and require HTTPS on both devices (localhost is the exception). Clipboard features may also be unavailable over HTTP.
 
 ### 1. Find the development machine's LAN IP
 
@@ -49,7 +49,11 @@ http://192.168.1.20:3000
 
 Use the same LAN IP in both the URL and `VITE_SERVER_PATH`. Each device opens the same room in Window to connect as peers.
 
-### 4. Check network access
+### 4. Enable HTTPS for transfers
+
+Use a trusted local certificate valid for the LAN hostname or IP, and configure an HTTPS reverse proxy to serve the Vite UI and forward signaling HTTP requests and WebSocket upgrades to port `8080`. Trust the certificate on each device. Set `VITE_SERVER_PATH` to the proxy's signaling host and port (without a scheme), restart Vite, and open the UI using its HTTPS address on both devices. The UI uses HTTPS for `/ice-servers` and WSS for signaling when loaded over HTTPS, so the signaling proxy must support both. A certificate trusted only on the development machine is not sufficient for the second device.
+
+### 5. Check network access
 
 - Allow inbound TCP connections to ports `3000` (Vite UI) and `8080` (signaling) in the development machine's firewall.
 - Confirm both devices are on the same Wi-Fi/LAN. Guest Wi-Fi, client isolation, or corporate network rules may block device-to-device traffic even when both devices have internet access.
