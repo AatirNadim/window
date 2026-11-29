@@ -1,10 +1,10 @@
-// Cache only the offline page: room data and transfers must never be cached.
-const CACHE_NAME = "window-offline-v1"
+// Cache only the offline page and its brand icon; room data and transfers stay uncached.
+const CACHE_NAME = "window-offline-v2"
 const OFFLINE_URL = "/offline.html"
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.add(OFFLINE_URL)),
+    caches.open(CACHE_NAME).then((cache) => cache.addAll([OFFLINE_URL, "/icon.svg"])),
   )
 })
 
@@ -20,6 +20,10 @@ self.addEventListener("activate", (event) => {
 })
 
 self.addEventListener("fetch", (event) => {
+  if (event.request.url === new URL("/icon.svg", self.location.origin).href) {
+    event.respondWith(caches.match(event.request).then((response) => response || fetch(event.request)))
+    return
+  }
   if (event.request.mode !== "navigate" || new URL(event.request.url).origin !== self.location.origin) return
 
   event.respondWith(

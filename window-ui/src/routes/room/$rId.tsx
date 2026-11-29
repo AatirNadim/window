@@ -4,6 +4,7 @@ import { motion, useReducedMotion } from "framer-motion"
 import {
   ArrowLeft,
   Check,
+  ChevronDown,
   Clock3,
   Copy,
   Link2,
@@ -68,6 +69,7 @@ export default function Room() {
   const [nameError, setNameError] = useState("")
   const needsName = confirmedRoomId !== rId
   const [peersSheetOpen, setPeersSheetOpen] = useState(false)
+  const copyMenuRef = useRef<HTMLDetailsElement>(null)
   const {
     filesToBeSent,
     receivedFileInfo,
@@ -370,26 +372,44 @@ export default function Room() {
                       </CardDescription>
                     </div>
                     <div className="flex min-w-0 flex-wrap gap-2">
-                      <Button
-                        variant="outline"
-                        className="min-h-11 gap-1.5"
-                        onClick={() => copyText(rId, "Room ID copied")}
-                      >
-                        <Copy size={15} />
-                        <span>Copy ID</span>
-                        <Kbd size="sm" className="hidden md:inline-flex">R</Kbd>
-                      </Button>
-                      <Button
-                        variant="outline"
-                        className="min-h-11 gap-1.5"
-                        onClick={() =>
-                          copyText(window.location.href, "Invite link copied")
-                        }
-                      >
-                        <Link2 size={15} />
-                        <span>Copy invite</span>
-                        <Kbd size="sm" className="hidden md:inline-flex">I</Kbd>
-                      </Button>
+                      <div className="flex">
+                        <Button
+                          variant="outline"
+                          className="min-h-11 gap-1.5 rounded-r-none"
+                          onClick={() => copyText(window.location.href, "Invite link copied")}
+                        >
+                          <Link2 size={15} />
+                          <span>Copy invite</span>
+                          <Kbd size="sm" className="hidden md:inline-flex">I</Kbd>
+                        </Button>
+                        <details
+                          ref={copyMenuRef}
+                          className="relative"
+                          onBlur={(event) => {
+                            if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === "Escape") {
+                              event.currentTarget.open = false
+                              event.currentTarget.querySelector("summary")?.focus()
+                            }
+                          }}
+                        >
+                          <summary aria-label="More copy options" className="flex h-11 w-11 cursor-pointer list-none items-center justify-center rounded-r-md border border-l-0 border-input bg-background hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+                            <ChevronDown size={16} aria-hidden="true" />
+                          </summary>
+                          <div className="absolute right-0 z-50 mt-1 min-w-40 rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
+                            <button type="button" className="flex min-h-10 w-full items-center gap-2 rounded-sm px-2 text-left text-sm hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => {
+                              copyText(rId, "Room ID copied")
+                              if (copyMenuRef.current) copyMenuRef.current.open = false
+                            }}>
+                              <Copy size={15} aria-hidden="true" />
+                              Copy room ID
+                              <Kbd size="sm" className="ml-auto hidden md:inline-flex">R</Kbd>
+                            </button>
+                          </div>
+                        </details>
+                      </div>
                       <Button
                         variant="ghost"
                         className="min-h-11 text-destructive hover:text-destructive gap-1.5"
