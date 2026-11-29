@@ -12,7 +12,7 @@ Window is an ephemeral file-sharing application that lets people exchange files 
 - **Pull-Based Offers:** Offers can be visible to the room or selected peers and last 5, 10, 15, or 60 minutes. A download request starts automatically when the owner is online and the peer connection is ready; there is no approval prompt.
 - **Ephemeral Identity:** User identity is scoped to the browser tab session. Reloading the page preserves the session; leaving the room or closing the tab ends it.
 - **Transfer limits:** Immediate send accepts up to five files: one file may be up to 50 MB, while each file in a multi-file batch is limited to 6 MB. Pull offers allow up to five files per action, each up to 50 MB, with at most 200 MB of active offers per sender.
-- **Interface:** Responsive room view, connected-peer roster, system/light/dark theme, copyable room IDs and invite links, and transfer progress.
+- **Interface:** Responsive room view, connected-peer roster, system/light/dark theme, copyable room IDs and invite links, transfer progress, and keyboard shortcuts. Press `?` or `Alt + /` to open the shortcuts reference.
 - **Network traversal:** STUN is enabled by default. A TURN service can be configured for networks that block direct peer connections.
 
 ## 🛠 Tech Stack
@@ -43,8 +43,10 @@ sequenceDiagram
     participant A as Sender browser
     participant S as Signaling server
     participant B as Recipient browser
-    A->>S: Join room and exchange WebRTC signaling
+    A->>S: Join room
+    B->>S: Join room
     S-->>A: Peer joined
+    Note over A,B: Peers establish a WebRTC connection through signaling
     A->>B: Send file metadata and chunks over WebRTC
     B-->>A: Confirm complete file received
     Note over A,B: Selecting Send starts transfer immediately to connected peers
@@ -65,7 +67,7 @@ sequenceDiagram
     A-->>B: Accept if file and peer are eligible
     A->>B: Send file chunks over WebRTC
     B-->>A: Confirm completion over WebRTC
-    Note over A,B: Owner must stay online; offer expires or can be revoked
+    Note over A,B: Owner must stay online until the offer expires or is revoked
     Note over S: The server only handles room membership and signaling
 ```
 
@@ -75,7 +77,7 @@ Offers expire after the selected 5, 10, 15, or 60 minutes, and can be revoked so
 
 ### Connection and signaling flow
 
-The Node.js server acts as a broker to help peers find each other. It does not touch the file data.
+The Node.js server acts as a broker to help peers find each other. It does not handle file data. A configured TURN server may relay encrypted WebRTC traffic when a direct connection is unavailable.
 
 Pull-based offers keep file contents in the sender's active browser session. The hosting peer shares offer metadata and enforces access rules over the peer connection; the signaling server receives neither offer metadata nor file contents. When a data channel opens, each peer sends its current eligible offers to the other peer. Recipients can pull an offered file while the sender is online and before its expiry.
 
@@ -101,8 +103,10 @@ sequenceDiagram
 
     UserA->>UserA: Set Remote Desc
 
-    UserA->>UserB: ICE Candidates (via Server)
-    UserB->>UserA: ICE Candidates (via Server)
+    UserA->>Server: ICE candidate
+    Server->>UserB: Forward ICE candidate
+    UserB->>Server: ICE candidate
+    Server->>UserA: Forward ICE candidate
 
     Note over UserA, UserB: P2P Connection Established
 ```
@@ -111,7 +115,7 @@ sequenceDiagram
 
 The signaling server routes room membership and WebRTC setup messages. Once a peer connection is established, file content travels through WebRTC data channels. Push sends use up to five channels per recipient, distributing files round-robin; files on each channel are sent in sequence. Pull transfers use the peer’s existing data channel.
 
-- **Chunking and integrity:** Files are read in chunks of up to 64 KB, with 36 bytes of framing per chunk for the sequence number and SHA-256 checksum. Receivers check chunk order, checksum, declared file size, and completion before downloading.
+- **Chunking and integrity:** Transfer frames are at most 64 KiB, including 36 bytes of framing for the sequence number and SHA-256 checksum. Receivers check chunk order, checksum, declared file size, and completion before downloading.
 - **Backpressure:** A sender pauses when a data-channel buffer grows beyond 10 MB, then resumes when it drains. A 30-second stalled buffer can interrupt a transfer.
 - **Completion:** Push waits for a receiver confirmation and times out if it does not arrive within two minutes. Pull sends a completion message over the data channel after the recipient validates the transfer.
 - **Browser memory:** Incoming chunks are assembled into a browser `Blob` before the download begins. Keep available memory in mind for large files.
@@ -136,6 +140,7 @@ The signaling server routes room membership and WebRTC setup messages. Once a pe
 
 - Node.js (v18+)
 - pnpm
+- A modern browser in a secure context (HTTPS or localhost) for Web Crypto and other browser APIs used by transfers.
 
 ### 1. Install workspace dependencies
 
@@ -164,6 +169,8 @@ pnpm dev:frontend
 
 The frontend connects to `localhost:8080` by default. To use a different signaling host or port, set `VITE_SERVER_PATH` (host and port, without a URL scheme) or `VITE_SERVER_PORT` in `window-ui/.env.local` before starting Vite.
 
+Enter a display name on the homepage, then create a room or join one with its UUID. Share the room ID or invite link with the other participants. Once peers connect, choose files to send immediately or use **Available files** to publish an offer.
+
 The `shared` workspace package contains the room, signaling, offer, and transfer message types used by both client and server. Build it once with `pnpm build:shared` after installing dependencies. For production builds, use `pnpm build:frontend` and `pnpm build:server`. Run the frontend tests with `pnpm --filter window-ui test`, server tests with `pnpm --filter window-server test`, or type checks across workspaces with `pnpm typecheck`.
 
 The signaling server also exposes `GET /health` for a basic health response and `GET /ice-servers` for the STUN/TURN configuration used by browsers. Set `PORT` to change the server's listening port. On an HTTPS UI, the browser connects to the signaling server over secure WebSockets (`wss`).
@@ -186,6 +193,7 @@ For TURN relay support, configure `TURN_URLS` and `TURN_SHARED_SECRET` on the si
 - **Peers join but cannot transfer:** WebRTC needs a direct route between browsers. Check local firewall and network restrictions; configure TURN if direct connections are blocked.
 - **Pull offer is unavailable:** The owner must remain in the room with the original tab open. Offers disappear at expiry, when revoked, or when the owner leaves.
 - **Transfer stops:** Keep both tabs open and connected. Buffer stalls, lost peer connections, or browser memory limits can interrupt large transfers. Retry after the peer connection recovers.
+- **Transfers fail on a LAN development URL:** Plain HTTP on a LAN IP is generally not a secure context, so Web Crypto may be unavailable. Use a trusted HTTPS setup as described in the local development guide.
 - **Room is full:** Rooms accept up to six participants, including the person who created the room. Leave an existing room or create a new one.
 - **More than one selected file has the same name:** The immediate-send list keeps only one file per filename.
 
