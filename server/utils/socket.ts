@@ -5,33 +5,43 @@ import type {
   OfferMessage, Room, UserJoinedMessage, UserLeftMessage, WebSocketMessage,
 } from "@window/shared";
 import { ExtendedWebSocket, MAX_USERS_PER_ROOM } from "./constants";
+import { MemoryStore, type StateStore } from "./store";
 
 const MAX_KNOWN_IDENTITIES = 100_000;
 
 export class SocketService {
-  private rooms = new Map<string, Room>();
   private userSockets = new Map<string, ExtendedWebSocket>();
-  private identityTokens = new Map<string, Buffer>();
-  handleMessage(ws: ExtendedWebSocket, raw: WebSocketMessage) {
-    try {
+  private queue: Promise<void> = Promise.resolve();
+  constructor(private store: StateStore = new MemoryStore()) {}
+
+  private enqueue(action: () => Promise<void>): Promise<void> {
+    const next = this.queue.then(action);
+    this.queue = next.catch((error) => { console.error("Signaling storage error:", error); });
+    return next;
+  }
+  async drain(): Promise<void> { await this.queue; }
+
+  handleMessage(ws: ExtendedWebSocket, raw: WebSocketMessage): Promise<void> {
+    return this.enqueue(async () => {
+      try {
       if (!raw || typeof raw !== "object" || typeof raw.type !== "string")
         throw new Error("Invalid message");
       const message = raw as WebSocketMessage;
       switch (message.type) {
         case "join-room":
-          this.joinRoom(ws, message);
+          await this.joinRoom(ws, message);
           break;
         case "leave-room":
-          this.handleLeaveRoom(ws, message);
+          await this.handleLeaveRoom(ws, message);
           break;
         case "offer":
-          this.routePeerMessage(ws, message, message.toUserId);
+          await this.routePeerMessage(ws, message, message.toUserId);
           break;
         case "answer":
-          this.routePeerMessage(ws, message, message.toUserId);
+          await this.routePeerMessage(ws, message, message.toUserId);
           break;
         case "ice-candidate":
-          this.routePeerMessage(ws, message, message.toUserId);
+          await this.routePeerMessage(ws, message, message.toUserId);
           break;
         default:
           throw new Error("Unsupported message type");
@@ -42,17 +52,18 @@ export class SocketService {
         message: error instanceof Error ? error.message : "Invalid request",
       });
     }
+    });
   }
 
-  cleanupSocket(ws: ExtendedWebSocket) {
-    this.removeUser(ws);
+  cleanupSocket(ws: ExtendedWebSocket): Promise<void> {
+    return this.enqueue(() => this.removeUser(ws));
   }
 
   private send(ws: ExtendedWebSocket | undefined, message: WebSocketMessage) {
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
   }
 
-  private joinRoom(ws: ExtendedWebSocket, message: JoinRoomMessage) {
+  private async joinRoom(ws: ExtendedWebSocket, message: JoinRoomMessage) {
     if (
       typeof message.roomId !== "string" ||
       !message.roomId ||
@@ -65,11 +76,11 @@ export class SocketService {
       message.userName.length > 64
     )
       throw new Error("Invalid room identity");
-    if (ws.roomId && ws.userId) this.removeUser(ws);
+    if (ws.roomId && ws.userId) await this.removeUser(ws);
     const existingSocket = this.userSockets.get(message.userId);
     if (existingSocket && existingSocket !== ws)
       throw new Error("This peer identity is already active");
-    const room = this.rooms.get(message.roomId) ?? {
+    const room = (await this.store.getRoom(message.roomId)) ?? {
       id: message.roomId,
       users: [],
     };
@@ -79,7 +90,7 @@ export class SocketService {
       this.send(ws, { type: "room-full", roomId: message.roomId });
       return;
     }
-    let identityToken = this.identityTokens.get(message.userId);
+    let identityToken = await this.store.getIdentity(message.userId);
     if (identityToken) {
       const suppliedToken = Buffer.from(message.identityToken ?? "", "hex");
       if (
@@ -88,23 +99,23 @@ export class SocketService {
       )
         throw new Error("Peer identity proof is missing or invalid");
     } else {
-      if (this.identityTokens.size >= MAX_KNOWN_IDENTITIES)
+      if (await this.store.identityCount() >= MAX_KNOWN_IDENTITIES)
         throw new Error("Room identity capacity is temporarily full");
       identityToken = randomBytes(32);
-      this.identityTokens.set(message.userId, identityToken);
+      await this.store.setIdentity(message.userId, identityToken);
     }
+    room.users.push({ id: message.userId, name: message.userName });
+    await this.store.setRoom(room);
     ws.userId = message.userId;
     ws.userName = message.userName;
     ws.roomId = message.roomId;
     this.userSockets.set(message.userId, ws);
-    room.users.push({ id: message.userId, name: message.userName });
-    this.rooms.set(message.roomId, room);
     this.send(ws, {
       type: "identity-accepted",
       userId: message.userId,
       identityToken: identityToken.toString("hex"),
     });
-    this.broadcast(
+    await this.broadcast(
       message.roomId,
       {
         type: "user-joined",
@@ -116,18 +127,18 @@ export class SocketService {
     );
   }
 
-  private routePeerMessage(
+  private async routePeerMessage(
     ws: ExtendedWebSocket,
     message: OfferMessage | AnswerMessage | IceCandidateMessage,
     toUserId: string,
   ) {
     if (
-      !this.isMember(ws) ||
+      !(await this.isMember(ws)) ||
       message.roomId !== ws.roomId ||
       message.fromUserId !== ws.userId
     )
       throw new Error("Invalid peer signaling identity");
-    const room = this.rooms.get(ws.roomId!);
+    const room = await this.store.getRoom(ws.roomId!);
     if (!room?.users.some((user) => user.id === toUserId))
       throw new Error("Target peer is not in this room");
     const target = this.userSockets.get(toUserId);
@@ -136,41 +147,41 @@ export class SocketService {
     this.send(target, message);
   }
 
-  private removeUser(ws: ExtendedWebSocket) {
+  private async removeUser(ws: ExtendedWebSocket) {
     const userId = ws.userId;
     const roomId = ws.roomId;
     if (!userId || !roomId) return;
     if (this.userSockets.get(userId) === ws) this.userSockets.delete(userId);
-    const room = this.rooms.get(roomId);
+    const room = await this.store.getRoom(roomId);
     if (room) {
       room.users = room.users.filter((user) => user.id !== userId);
-      if (room.users.length) this.rooms.set(roomId, room);
-      else this.rooms.delete(roomId);
-      this.broadcast(roomId, { type: "user-left", roomId, userId }, userId);
+      if (room.users.length) await this.store.setRoom(room);
+      else await this.store.deleteRoom(roomId);
+      await this.broadcast(roomId, { type: "user-left", roomId, userId }, userId);
     }
     ws.userId = undefined;
     ws.userName = undefined;
     ws.roomId = undefined;
   }
 
-  private handleLeaveRoom(ws: ExtendedWebSocket, _message: LeaveRoomMessage) {
-    this.removeUser(ws);
+  private async handleLeaveRoom(ws: ExtendedWebSocket, _message: LeaveRoomMessage) {
+    await this.removeUser(ws);
   }
-  private isMember(ws: ExtendedWebSocket) {
+  private async isMember(ws: ExtendedWebSocket) {
     return (
       !!ws.roomId &&
       !!ws.userId &&
       this.userSockets.get(ws.userId) === ws &&
-      this.rooms.get(ws.roomId)?.users.some((user) => user.id === ws.userId)
+      (await this.store.getRoom(ws.roomId))?.users.some((user) => user.id === ws.userId)
     );
   }
 
-  private broadcast(
+  private async broadcast(
     roomId: string,
     message: UserJoinedMessage | UserLeftMessage,
     exceptId: string,
   ) {
-    for (const user of this.rooms.get(roomId)?.users ?? [])
+    for (const user of (await this.store.getRoom(roomId))?.users ?? [])
       if (user.id !== exceptId)
         this.send(this.userSockets.get(user.id), message);
   }

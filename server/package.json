@@ -17,6 +17,7 @@
   "dependencies": {
     "@window/shared": "workspace:*",
     "express": "^5.1.0",
+    "redis": "^6.4.0",
     "uuid": "^11.1.0",
     "ws": "^8.18.0"
   },
