@@ -1,13 +1,18 @@
 import { WebSocketServer, WebSocket } from "ws";
 import { createServer } from "http";
 import { SocketService } from "./utils/socket";
+import { createRedisStore, MemoryStore } from "./utils/store";
 import { ExtendedWebSocket } from "./utils/constants";
 import { WebSocketMessage } from "@window/shared";
 import { createHmac } from "node:crypto";
 
 const PORT = Number(process.env.PORT) || 8080;
 
-const socketService = new SocketService();
+const store = process.env.REDIS_URL
+  ? await createRedisStore(process.env.REDIS_URL)
+  : new MemoryStore();
+const socketService = new SocketService(store);
+console.log(`Signaling state store: ${process.env.REDIS_URL ? "Redis" : "memory"}`);
 
 // Create HTTP server for health endpoint
 const server = createServer((req, res) => {
@@ -76,7 +81,7 @@ const registerWSEventHandlers = (ws: ExtendedWebSocket) => {
         if (data.toString().length > 64 * 1024)
           throw new Error("Message exceeds 64 KB limit");
         const message = JSON.parse(data.toString());
-        socketService.handleMessage(ws, message as WebSocketMessage);
+        void socketService.handleMessage(ws, message as WebSocketMessage);
       } catch (error) {
         console.error("Error parsing message:", error);
       }
@@ -85,7 +90,7 @@ const registerWSEventHandlers = (ws: ExtendedWebSocket) => {
     // @ts-expect-error
     ws.on("close", () => {
       console.log("Client disconnected");
-      socketService.cleanupSocket(ws);
+      void socketService.cleanupSocket(ws).catch((error) => console.error("Socket cleanup failed:", error));
     });
 
     // @ts-expect-error
@@ -118,7 +123,10 @@ const gracefulShutdown = () => {
     // Close the HTTP server
     server.close(() => {
       console.log("HTTP server closed");
-      process.exit(0);
+      void socketService.drain().then(() => store.close()).then(() => process.exit(0)).catch((error) => {
+        console.error("Store shutdown failed:", error);
+        process.exit(1);
+      });
     });
   });
 };

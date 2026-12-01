@@ -175,6 +175,11 @@ The `shared` workspace package contains the room, signaling, offer, and transfer
 
 The signaling server also exposes `GET /health` for a basic health response and `GET /ice-servers` for the STUN/TURN configuration used by browsers. Set `PORT` to change the server's listening port. On an HTTPS UI, the browser connects to the signaling server over secure WebSockets (`wss`).
 
+To store signaling state in a hosted Redis instance, set `REDIS_URL` on the signaling server to its Redis connection URL (for example, `rediss://user:password@host:port`). Use a provider that supports standard Redis connections; HTTP-only KV endpoints are not supported. Keep this URL secret. Without `REDIS_URL`, the server uses in-memory storage. If Redis is configured but unavailable, the server fails to start rather than silently switching stores.
+
+Redis retains identity proofs across server restarts. Room membership is scoped to the running server because WebSocket connections do not survive a restart; disconnected rooms are removed, and orphaned room keys expire after seven days. Live sockets remain local to one server instance, so Redis alone does not enable multi-instance signaling. The identity limit of 100,000 applies to stored identity proofs, including those retained in Redis.
+
+
 ### Install as an app
 
 On a supported browser, use the browser’s install option to add Window to your device. Installation requires HTTPS (or localhost). Production builds register a service worker that shows an offline page when navigation fails; joining rooms and transferring files still require connectivity. The development server does not register the service worker.
